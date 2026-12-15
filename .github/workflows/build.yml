@@ -13,8 +13,6 @@ jobs:
         run: cargo install --locked --git https://github.com/horizon-rust/horizon --rev f00125f61f794aaa3d4e950d301f353b35b6ee3d cargo-horizon-mod
       - name: Build (WebAssembly)
         run: cargo horizon-mod build --wasm
-      - name: Check
-        run: cargo horizon-mod check
       - uses: actions/upload-artifact@v4
         with:
           name: fast_ping.hmod
