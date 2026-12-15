@@ -202,9 +202,13 @@ impl Hooks for FastPing {
         if event.gui_hidden {
             return;
         }
-        let Some(ms) = host.client_session().client_latency() else {
-            return; // fora de um mundo (menu inicial): nada para mostrar
-        };
+        let session = host.client_session();
+        let latency = session.client_latency();
+        // Fora de um mundo (menu inicial) nao ha nada para mostrar. Dentro de um servidor que
+        // nao lista voce no Tab, `client_latency` vem vazio: mostra "--" em vez de sumir.
+        if latency.is_none() && session.client_server().is_none() {
+            return;
+        }
 
         let st = self.state();
         let o = st.options;
@@ -212,16 +216,25 @@ impl Hooks for FastPing {
             return;
         }
 
-        let head = format!("Ping: {ms} ms");
-        let detail = (o.details && !st.history.is_empty()).then(|| {
-            format!(
+        let (head, head_color) = match latency {
+            Some(ms) => (format!("Ping: {ms} ms"), color_for(ms)),
+            None => ("Ping: -- ms".to_string(), 0xFFAAAAAA),
+        };
+        let detail = if !o.details {
+            None
+        } else if latency.is_none() {
+            Some("o servidor nao informa o ping".to_string())
+        } else if st.history.is_empty() {
+            None
+        } else {
+            Some(format!(
                 "med {}  min {}  max {}  jit {}",
                 st.history.avg(),
                 st.history.min(),
                 st.history.max(),
                 st.history.jitter()
-            )
-        });
+            ))
+        };
         let bars: Vec<u32> = if o.graph { st.history.recent().collect() } else { Vec::new() };
         drop(st);
 
@@ -242,7 +255,7 @@ impl Hooks for FastPing {
         let [x, y] = place(o.corner, sw, sh, w, h);
 
         batch.fill([x, y, w, h], 0x78000000);
-        batch.text(&head, [x + 3.0, y + 2.0], color_for(ms), true);
+        batch.text(&head, [x + 3.0, y + 2.0], head_color, true);
         let mut row = y + 12.0;
         if let Some(d) = &detail {
             batch.text(d, [x + 3.0, row], 0xFFCCCCCC, false);

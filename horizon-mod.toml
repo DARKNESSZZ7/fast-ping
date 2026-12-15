@@ -1,6 +1,6 @@
 id = "fast_ping"
 name = "Fast Ping"
-version = "0.2.0"
+version = "0.2.1"
 description = "Ping in ms on screen, colored by quality, with average, min, max, jitter and a small graph. Corner, details and graph are in Options > Mods."
 authors = ["voce"]
 api = "0.2"
