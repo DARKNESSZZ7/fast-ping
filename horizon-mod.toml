@@ -1,0 +1,10 @@
+id = "fast_ping"
+name = "Fast Ping"
+version = "0.2.0"
+description = "Ping in ms on screen, colored by quality, with average, min, max, jitter and a small graph. Corner, details and graph are in Options > Mods."
+authors = ["voce"]
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+# Sem [native] e sem [wasm]: o `cargo horizon-mod build --wasm` escreve o [wasm] sozinho.

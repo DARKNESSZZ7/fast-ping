@@ -1,0 +1,13 @@
+[package]
+name = "mod-fast_ping"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# A API do SDK fixado abaixo (baixada em .horizon/sdk/ por qualquer comando `cargo horizon-mod`).
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+
+# Mesmo SDK do Zoom 3.0.3, que carrega no Pojarush.
+[package.metadata.horizon]
+sdk = "f00125f61f794aaa3d4e950d301f353b35b6ee3d"

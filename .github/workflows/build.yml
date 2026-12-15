@@ -1,0 +1,21 @@
+name: Build fast_ping.hmod
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # A ferramenta tem que ser do mesmo commit do SDK do Cargo.toml (mesmo do Zoom 3.0.3).
+      - name: Install cargo-horizon-mod
+        run: cargo install --locked --git https://github.com/horizon-rust/horizon --rev f00125f61f794aaa3d4e950d301f353b35b6ee3d cargo-horizon-mod
+      - name: Build (WebAssembly)
+        run: cargo horizon-mod build --wasm
+      - name: Check
+        run: cargo horizon-mod check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fast_ping.hmod
+          path: target/horizon-mod/fast_ping.hmod

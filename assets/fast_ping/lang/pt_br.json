@@ -1,0 +1,10 @@
+{
+  "fast_ping.setting.enabled": "Mostrar ping",
+  "fast_ping.setting.enabled.tooltip": "Liga ou desliga o ping na tela.",
+  "fast_ping.setting.corner": "Canto",
+  "fast_ping.setting.corner.tooltip": "0 = superior esquerdo, 1 = superior direito, 2 = inferior esquerdo, 3 = inferior direito.",
+  "fast_ping.setting.details": "Linha de detalhes",
+  "fast_ping.setting.details.tooltip": "Média, mínimo, máximo e jitter dos últimos 30 segundos.",
+  "fast_ping.setting.graph": "Gráfico",
+  "fast_ping.setting.graph.tooltip": "Um gráfico de barras pequeno das últimas leituras."
+}

@@ -1,0 +1,10 @@
+{
+  "fast_ping.setting.enabled": "Show ping",
+  "fast_ping.setting.enabled.tooltip": "Turns the ping display on or off.",
+  "fast_ping.setting.corner": "Corner",
+  "fast_ping.setting.corner.tooltip": "0 = top left, 1 = top right, 2 = bottom left, 3 = bottom right.",
+  "fast_ping.setting.details": "Details line",
+  "fast_ping.setting.details.tooltip": "Average, minimum, maximum and jitter of the last 30 seconds.",
+  "fast_ping.setting.graph": "Graph",
+  "fast_ping.setting.graph.tooltip": "A small bar graph of the last readings."
+}

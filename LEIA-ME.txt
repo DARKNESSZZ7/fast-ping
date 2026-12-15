@@ -1,0 +1,24 @@
+FAST PING 0.2.0 (mod WebAssembly para o Pojarush)
+
+O QUE MUDOU
+- Era um mod "nativo" ([native] no manifesto). O Pojarush so carrega mod WebAssembly (mod.wasm),
+  como o Zoom. Por isso aparecia "unknown field native". Agora e WebAssembly, no mesmo SDK do Zoom.
+- Corrigido o codigo: client_latency fica em host.client_session().
+- Amostragem pelo tick do jogo (wasm nao tem relogio), jitter calculado direito, grafico de barras,
+  esconde com F1 e no menu inicial, limpa o historico ao sair do servidor.
+- Opcoes em Options > Mods > Fast Ping: ligar/desligar, canto (0-3), linha de detalhes, grafico.
+
+COMO GERAR O .hmod (sem PC, so pelo celular, usando o GitHub)
+1) Crie um repositorio no GitHub e envie o CONTEUDO desta pasta (inclusive .github/workflows/build.yml).
+2) Aba Actions > "Build fast_ping.hmod" > Run workflow (leva uns minutos).
+3) Quando terminar, baixe o artefato "fast_ping.hmod" (e um zip: extraia o .hmod de dentro).
+4) Coloque o fast_ping.hmod na pasta de mods do Pojarush (Mods > Abrir pasta de mods).
+
+COM PC
+   cargo install --locked --git https://github.com/horizon-rust/horizon --rev f00125f61f794aaa3d4e950d301f353b35b6ee3d cargo-horizon-mod
+   cargo horizon-mod build --wasm      -> target/horizon-mod/fast_ping.hmod
+
+LIMITES
+- O valor vem do servidor (media dos keep-alives); o mod mostra, nao melhora a rede.
+- Nao foi possivel compilar o .wasm no ambiente onde isto foi feito (o toolchain exigido nao esta
+  acessivel). O codigo compila e passa nos testes contra o SDK; falta so o build final.
