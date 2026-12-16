@@ -1,7 +1,8 @@
 //! Fast Ping para o Pojarush: o ping num painel arrastavel, como o contador de FPS.
 //!
-//! O app nao diz qual jogador e voce, entao o ping vem da lista Tab (`game::tab_list`) e o
-//! jogador escolhe o proprio nick uma vez, na pagina do mod em Opcoes > Mods.
+//! O app nao diz qual jogador e voce, entao o ping vem da lista Tab (`game::tab_list`): o nick
+//! e escolhido uma vez (ou sozinho, se voce for o unico na lista) e fica salvo.
+//! Tambem mostra uma lista com o ping ao lado do nome de cada jogador.
 use std::collections::VecDeque;
 
 use horizon_mod_sdk::{
@@ -16,10 +17,8 @@ const FILE: &str = "fast_ping.txt";
 /// Uma leitura a cada 10 ticks (0,5 s); 60 leituras = 30 s.
 const SAMPLE_EVERY: u64 = 10;
 const SAMPLES: usize = 60;
-const BARS: usize = 30;
-const BAR_W: f32 = 2.0;
-const GRAPH_H: f32 = 14.0;
-const GRAPH_FULL_MS: u32 = 200;
+/// Linhas da lista de jogadores.
+const LIST_ROWS: usize = 16;
 
 const SCALE_MIN: u32 = 50;
 const SCALE_MAX: u32 = 200;
@@ -27,7 +26,7 @@ const SCALE_STEP: u32 = 10;
 
 const SHOW: u32 = 1;
 const DETAILS: u32 = 2;
-const GRAPH: u32 = 3;
+const LIST: u32 = 3;
 const BACKGROUND: u32 = 4;
 const CORNER: u32 = 5;
 const RESET: u32 = 6;
@@ -38,6 +37,34 @@ const S_OPACITY: u32 = 26;
 const NICK_TEXT: u32 = 30;
 const HELP_TEXT: u32 = 31;
 const PLAYERS: u32 = 32;
+const LIST_CORNER: u32 = 7;
+const CHANGE_NICK: u32 = 8;
+const C_PING: u32 = 10;
+const C_DETAILS: u32 = 11;
+const C_NAME: u32 = 12;
+const C_BACK: u32 = 13;
+
+/// (nome em portugues, em ingles, RGB). A primeira opcao do ping e "automatica".
+const PALETTE: [(&str, &str, u32); 10] = [
+    ("Branco", "White", 0xFFFFFF),
+    ("Cinza", "Gray", 0xAAAAAA),
+    ("Vermelho", "Red", 0xFF5555),
+    ("Laranja", "Orange", 0xFFAA00),
+    ("Amarelo", "Yellow", 0xFFFF55),
+    ("Verde", "Green", 0x55FF55),
+    ("Ciano", "Cyan", 0x55FFFF),
+    ("Azul", "Blue", 0x5555FF),
+    ("Roxo", "Purple", 0xAA55FF),
+    ("Rosa", "Pink", 0xFF55FF),
+];
+const BACKS: [(&str, &str, u32); 6] = [
+    ("Preto", "Black", 0x000000),
+    ("Cinza", "Gray", 0x333333),
+    ("Vermelho", "Red", 0x550000),
+    ("Verde", "Green", 0x004400),
+    ("Azul", "Blue", 0x000055),
+    ("Roxo", "Purple", 0x330055),
+];
 
 const CORNERS: [(u32, u32); 4] = [(0, 0), (1000, 0), (0, 1000), (1000, 1000)];
 
@@ -50,9 +77,12 @@ pub fn color_for(ms: u32) -> u32 {
     }
 }
 
-pub fn bar_height(ms: u32) -> f32 {
-    let share = ms.min(GRAPH_FULL_MS) as f32 / GRAPH_FULL_MS as f32;
-    (share * GRAPH_H).max(1.0)
+/// `choice` 0 e a cor pela qualidade; 1.. e uma cor da paleta.
+pub fn ping_color(choice: u32, ms: u32) -> u32 {
+    match choice {
+        0 => color_for(ms),
+        n => PALETTE[(n as usize - 1) % PALETTE.len()].2,
+    }
 }
 
 /// As ultimas leituras e as contas em cima delas.
@@ -99,10 +129,6 @@ impl History {
             .sum();
         (sum / (self.samples.len() as u64 - 1)) as u32
     }
-    pub fn recent(&self) -> Vec<u32> {
-        let skip = self.samples.len().saturating_sub(BARS);
-        self.samples.iter().skip(skip).copied().collect()
-    }
 }
 
 /// O ping do jogador `nick` na lista, sem diferenciar maiusculas.
@@ -119,7 +145,15 @@ pub fn ping_of(entries: &[(String, i32)], nick: &str) -> Option<u32> {
 struct FastPing {
     show: bool,
     details: bool,
-    graph: bool,
+    list: bool,
+    /// Canto da lista, indice em `CORNERS`.
+    list_corner: u32,
+    c_ping: u32,
+    c_details: u32,
+    c_name: u32,
+    c_back: u32,
+    /// Mostrando a escolha de nick na pagina.
+    picking: bool,
     background: bool,
     scale: u32,
     x: u32,
@@ -131,7 +165,7 @@ struct FastPing {
     current: Option<u32>,
     /// A lista Tab tem alguem (estamos dentro de um servidor).
     in_server: bool,
-    players: Vec<String>,
+    players: Vec<(String, i32)>,
     last: String,
     drawn: bool,
     area: (f32, f32, f32, f32, f32, f32),
@@ -179,7 +213,13 @@ impl FastPing {
         Self {
             show: true,
             details: true,
-            graph: true,
+            list: true,
+            list_corner: 0,
+            c_ping: 0,
+            c_details: 2,
+            c_name: 1,
+            c_back: 0,
+            picking: false,
             background: true,
             scale: 100,
             x: 1000,
@@ -200,7 +240,12 @@ impl FastPing {
         let mut me = Self::defaults();
         me.show = stored(cfg, "show", 1, 0, 1) == 1;
         me.details = stored(cfg, "details", 1, 0, 1) == 1;
-        me.graph = stored(cfg, "graph", 1, 0, 1) == 1;
+        me.list = stored(cfg, "list", 1, 0, 1) == 1;
+        me.list_corner = stored(cfg, "list_corner", 0, 0, 3);
+        me.c_ping = stored(cfg, "c_ping", 0, 0, PALETTE.len() as u32);
+        me.c_details = stored(cfg, "c_details", 2, 1, PALETTE.len() as u32);
+        me.c_name = stored(cfg, "c_name", 1, 1, PALETTE.len() as u32);
+        me.c_back = stored(cfg, "c_back", 0, 0, BACKS.len() as u32 - 1);
         me.background = stored(cfg, "background", 1, 0, 1) == 1;
         me.scale = stored(cfg, "scale", 100, SCALE_MIN, SCALE_MAX) / SCALE_STEP * SCALE_STEP;
         me.x = stored(cfg, "x", 1000, 0, 1000);
@@ -214,10 +259,15 @@ impl FastPing {
 
     fn save(&self) {
         let text = format!(
-            "show={}\ndetails={}\ngraph={}\nbackground={}\nscale={}\nx={}\ny={}\nopacity={}\nnick={}\n",
+            "show={}\ndetails={}\nlist={}\nlist_corner={}\nc_ping={}\nc_details={}\nc_name={}\nc_back={}\nbackground={}\nscale={}\nx={}\ny={}\nopacity={}\nnick={}\n",
             u32::from(self.show),
             u32::from(self.details),
-            u32::from(self.graph),
+            u32::from(self.list),
+            self.list_corner,
+            self.c_ping,
+            self.c_details,
+            self.c_name,
+            self.c_back,
             u32::from(self.background),
             self.scale,
             self.x,
@@ -232,13 +282,16 @@ impl FastPing {
         self.scale as f32 / 100.0
     }
 
-    /// Le a lista Tab: o ping de quem o jogador escolheu e quem esta na lista.
+    /// Le a lista Tab: quem esta nela e o ping do seu nick.
     fn read_tab(&mut self) {
-        let entries: Vec<(String, i32)> =
-            game::tab_list().into_iter().map(|e| (e.name, e.ping)).collect();
-        self.in_server = !entries.is_empty();
-        self.players = entries.iter().map(|(n, _)| n.clone()).collect();
-        self.current = ping_of(&entries, &self.nick);
+        self.players = game::tab_list().into_iter().map(|e| (e.name, e.ping)).collect();
+        self.in_server = !self.players.is_empty();
+        // Sozinho na lista: so pode ser voce.
+        if self.nick.is_empty() && self.players.len() == 1 {
+            self.nick = self.players[0].0.clone();
+            self.save();
+        }
+        self.current = ping_of(&self.players, &self.nick);
     }
 
     fn slider_label(&self, id: u32) -> (String, u32, u32) {
@@ -264,58 +317,68 @@ impl FastPing {
     }
 
     fn page(&self) {
-        let nick = if self.nick.is_empty() { "--" } else { self.nick.as_str() };
+        let color = |id: u32, what: &str, choice: u32| {
+            let name = match choice {
+                0 => tr("Automática", "Automatic"),
+                n => {
+                    let c = PALETTE[(n as usize - 1) % PALETTE.len()];
+                    tr(c.0, c.1)
+                }
+            };
+            Self::button(id, format!("{what}: {name}"))
+        };
+        let back = BACKS[self.c_back as usize % BACKS.len()];
+        let corner = [
+            tr("Cima esquerda", "Top left"),
+            tr("Cima direita", "Top right"),
+            tr("Baixo esquerda", "Bottom left"),
+            tr("Baixo direita", "Bottom right"),
+        ][self.list_corner as usize % 4];
         let mut widgets = vec![
-            Self::button(SHOW, format!("{}: {}", tr("Mostrar ping", "Show ping"), on_off(self.show))),
-            Self::button(DETAILS, format!("{}: {}", tr("Média, mínimo, máximo, jitter", "Average, min, max, jitter"), on_off(self.details))),
-            Self::button(GRAPH, format!("{}: {}", tr("Gráfico", "Graph"), on_off(self.graph))),
+            Self::button(SHOW, format!("{}: {}", tr("Meu ping", "My ping"), on_off(self.show))),
+            Self::button(DETAILS, format!("{}: {}", tr("Estatísticas", "Stats"), on_off(self.details))),
+            Self::button(LIST, format!("{}: {}", tr("Ping dos jogadores", "Players' ping"), on_off(self.list))),
+            Self::button(LIST_CORNER, format!("{}: {corner}", tr("Lista", "List"))),
+            color(C_PING, tr("Cor do ping", "Ping color"), self.c_ping),
+            color(C_DETAILS, tr("Cor das estatísticas", "Stats color"), self.c_details),
+            color(C_NAME, tr("Cor dos nomes", "Name color"), self.c_name),
+            Self::button(C_BACK, format!("{}: {}", tr("Cor do fundo", "Background color"), tr(back.0, back.1))),
             Self::button(BACKGROUND, format!("{}: {}", tr("Fundo", "Background"), on_off(self.background))),
-            Self::button(CORNER, tr("Mover para o próximo canto", "Move to the next corner").into()),
+            self.slider(S_OPACITY),
             self.slider(S_SIZE),
+            Self::button(CORNER, tr("Mover meu ping de canto", "Move my ping's corner").into()),
             self.slider(S_X),
             self.slider(S_Y),
-            self.slider(S_OPACITY),
             Self::button(RESET, tr("Restaurar padrões", "Reset to defaults").into()),
-            Widget::Text(TextWidget { id: NICK_TEXT, text: format!("{}: {nick}", tr("Seu nick", "Your nickname")), color: 0xFFFF55 }),
         ];
-        if self.players.is_empty() {
-            widgets.push(Widget::Text(TextWidget {
-                id: HELP_TEXT,
-                text: tr(
-                    "Entre num servidor e abra esta página de novo para escolher seu nick na lista.",
-                    "Join a server and open this page again to pick your nickname from the list.",
-                )
-                .into(),
-                color: 0xAAAAAA,
-            }));
+        let text = |id, text: String, color| Widget::Text(TextWidget { id, text, color });
+        if !self.nick.is_empty() && !self.picking {
+            widgets.push(text(NICK_TEXT, format!("{}: {}", tr("Seu nick", "Your nickname"), self.nick), 0x55FFFF));
+            widgets.push(Self::button(CHANGE_NICK, tr("Trocar nick", "Change nickname").into()));
+        } else if self.players.is_empty() {
+            widgets.push(text(HELP_TEXT, tr("Entre num servidor para achar seu nick.", "Join a server to find your nickname.").into(), 0xAAAAAA));
         } else {
-            widgets.push(Widget::Text(TextWidget {
-                id: HELP_TEXT,
-                text: tr("Toque no seu nick:", "Tap your nickname:").into(),
-                color: 0xAAAAAA,
-            }));
-            let selected = self.players.iter().position(|n| n.eq_ignore_ascii_case(&self.nick)).map(|i| i as u32);
-            widgets.push(Widget::List(ListWidget { id: PLAYERS, rows: self.players.clone(), selected }));
+            widgets.push(text(HELP_TEXT, tr("Toque no seu nick (só uma vez):", "Tap your nickname (only once):").into(), 0xAAAAAA));
+            let selected = self.players.iter().position(|(n, _)| n.eq_ignore_ascii_case(&self.nick)).map(|i| i as u32);
+            let rows = self.players.iter().map(|(n, _)| n.clone()).collect();
+            widgets.push(Widget::List(ListWidget { id: PLAYERS, rows, selected }));
         }
         ui::set_settings_v2(&widgets);
-        ui::set_resets(&[SHOW, DETAILS, GRAPH, BACKGROUND, S_SIZE, S_X, S_Y, S_OPACITY]);
+        ui::set_resets(&[SHOW, DETAILS, LIST, LIST_CORNER, C_PING, C_DETAILS, C_NAME, C_BACK, BACKGROUND, S_SIZE, S_X, S_Y, S_OPACITY]);
     }
 
-    fn lines(&self) -> (Vec<(String, u32)>, Vec<u32>) {
+    /// As linhas do seu painel.
+    fn lines(&self) -> Vec<(String, u32)> {
         let mut lines = Vec::new();
-        let mut bars = Vec::new();
         match self.current {
             Some(ms) => {
-                lines.push((format!("Ping: {ms} ms"), color_for(ms)));
+                lines.push((format!("Ping: {ms} ms"), ping_color(self.c_ping, ms)));
                 if self.details && !self.history.is_empty() {
                     let h = &self.history;
                     lines.push((
                         format!("med {}  min {}  max {}  jit {}", h.avg(), h.min(), h.max(), h.jitter()),
-                        0xCCCCCC,
+                        ping_color(self.c_details, 0),
                     ));
-                }
-                if self.graph {
-                    bars = self.history.recent();
                 }
             }
             None => {
@@ -330,11 +393,51 @@ impl FastPing {
                 lines.push((why.to_string(), 0x888888));
             }
         }
-        (lines, bars)
+        lines
+    }
+
+    fn back_color(&self) -> u32 {
+        (self.opacity * 255 / 100) << 24 | BACKS[self.c_back as usize % BACKS.len()].2
+    }
+
+    /// A lista "nome  ping", num canto da tela de tamanho `w` x `h`.
+    fn draw_list(&self, shapes: &mut Vec<Shape>, w: f32, h: f32) {
+        if !self.list || self.players.is_empty() {
+            return;
+        }
+        let rows: Vec<(&str, String, u32)> = self
+            .players
+            .iter()
+            .take(LIST_ROWS)
+            .map(|(name, ping)| {
+                let ms = (*ping).max(0) as u32;
+                (name.as_str(), format!("{ms} ms"), ping_color(self.c_ping, ms))
+            })
+            .collect();
+        let name_w = rows.iter().map(|r| render::text_width(r.0)).fold(0.0, f32::max);
+        let ping_w = rows.iter().map(|r| render::text_width(&r.1)).fold(0.0, f32::max);
+        let box_w = name_w + ping_w + 12.0;
+        let box_h = rows.len() as f32 * 10.0 + 3.0;
+        let (cx, cy) = CORNERS[self.list_corner as usize % 4];
+        let left = if cx == 0 { 2.0 } else { (w - box_w - 2.0).max(0.0) };
+        // Um pouco para dentro, para nao cobrir os botoes de toque das bordas.
+        let top = if cy == 0 { h * 0.12 } else { (h * 0.82 - box_h).max(0.0) };
+        if self.background {
+            shapes.push(Shape::Fill(FillShape { rect: Rect { x: left, y: top, w: box_w, h: box_h }, color: self.back_color() }));
+        }
+        let name_color = ping_color(self.c_name, 0);
+        for (row, (name, ms, color)) in rows.into_iter().enumerate() {
+            let y = top + 2.0 + row as f32 * 10.0;
+            let mut put = |text: String, x: f32, color: u32| {
+                shapes.push(Shape::Text(TextShape { text, at: Point { x, y }, color, centered: false, shadow: true }));
+            };
+            put(name.to_string(), left + 3.0, name_color);
+            put(ms, left + name_w + 9.0, color);
+        }
     }
 
     fn draw(&mut self) {
-        if !self.show {
+        if !self.show && !self.list {
             if self.drawn {
                 render::set_hud(&[]);
                 render::set_hud_drag(None);
@@ -343,11 +446,10 @@ impl FastPing {
             return;
         }
         let (gw, gh) = render::gui_size();
-        let (lines, bars) = self.lines();
-        let sig = format!(
-            "{lines:?}|{bars:?}|{}x{}|{}|{},{}|{}|{}",
-            gw as u32, gh as u32, self.scale, self.x, self.y, self.opacity, self.background
-        );
+        let lines = if self.show { self.lines() } else { Vec::new() };
+        let players: &[(String, i32)] = if self.list { &self.players } else { &[] };
+        // Mudancas de opcao zeram `drawn`; aqui so o que muda sozinho.
+        let sig = format!("{lines:?}|{players:?}|{}x{}", gw as u32, gh as u32);
         if self.drawn && sig == self.last {
             return;
         }
@@ -356,47 +458,36 @@ impl FastPing {
 
         let scale = self.scale_f();
         let (w, h) = (gw / scale, gh / scale);
-        let pad = 2.0;
-        let text_w = lines.iter().map(|(t, _)| render::text_width(t)).fold(0.0, f32::max);
-        let graph_w = if bars.is_empty() { 0.0 } else { BARS as f32 * BAR_W };
-        let box_w = text_w.max(graph_w) + pad * 2.0;
-        let graph_h = if bars.is_empty() { 0.0 } else { GRAPH_H + 2.0 };
-        let box_h = lines.len() as f32 * 10.0 + graph_h + pad * 2.0 - 1.0;
-        let left = (w - box_w).max(0.0) * self.x as f32 / 1000.0;
-        let top = (h - box_h).max(0.0) * self.y as f32 / 1000.0;
-
         let mut shapes = Vec::new();
-        if self.background {
-            shapes.push(Shape::Fill(FillShape {
-                rect: Rect { x: left, y: top, w: box_w, h: box_h },
-                color: (self.opacity * 255 / 100) << 24,
-            }));
-        }
-        for (row, (text, color)) in lines.iter().enumerate() {
-            shapes.push(Shape::Text(TextShape {
-                text: text.clone(),
-                at: Point { x: left + pad, y: top + pad + row as f32 * 10.0 },
-                color: *color,
-                centered: false,
-                shadow: true,
-            }));
-        }
-        if !bars.is_empty() {
-            let base = top + pad + lines.len() as f32 * 10.0 + 1.0 + GRAPH_H;
-            let first = left + pad + (BARS - bars.len()) as f32 * BAR_W;
-            for (i, &ms) in bars.iter().enumerate() {
-                let bh = bar_height(ms);
-                shapes.push(Shape::Fill(FillShape {
-                    rect: Rect { x: first + i as f32 * BAR_W, y: base - bh, w: BAR_W - 0.5, h: bh },
-                    color: 0xFF00_0000 | color_for(ms),
+        self.draw_list(&mut shapes, w, h);
+        let mut drag = None;
+        if !lines.is_empty() {
+            let pad = 2.0;
+            let text_w = lines.iter().map(|(t, _)| render::text_width(t)).fold(0.0, f32::max);
+            let box_w = text_w + pad * 2.0;
+            let box_h = lines.len() as f32 * 10.0 + pad * 2.0 - 1.0;
+            let left = (w - box_w).max(0.0) * self.x as f32 / 1000.0;
+            let top = (h - box_h).max(0.0) * self.y as f32 / 1000.0;
+            if self.background {
+                shapes.push(Shape::Fill(FillShape { rect: Rect { x: left, y: top, w: box_w, h: box_h }, color: self.back_color() }));
+            }
+            for (row, (text, color)) in lines.into_iter().enumerate() {
+                shapes.push(Shape::Text(TextShape {
+                    text,
+                    at: Point { x: left + pad, y: top + pad + row as f32 * 10.0 },
+                    color,
+                    centered: false,
+                    shadow: true,
                 }));
             }
+            drag = Some(Rect { x: left, y: top, w: box_w, h: box_h });
+            self.area = (left, top, box_w, box_h, w, h);
         }
         render::set_hud_scale(scale);
-        render::set_hud_always(true);
+        // Embaixo dos menus: antes o painel cobria os botoes das opcoes.
+        render::set_hud_always(false);
         render::set_hud(&shapes);
-        render::set_hud_drag(Some(Rect { x: left, y: top, w: box_w, h: box_h }));
-        self.area = (left, top, box_w, box_h, w, h);
+        render::set_hud_drag(drag);
     }
 
     fn dragged(&mut self) {
@@ -423,13 +514,15 @@ impl Mod for FastPing {
     }
 
     fn tick(&mut self, tick: u64) {
+        // Ler a lista 2x por segundo basta; o servidor atualiza o ping bem menos.
+        if tick % SAMPLE_EVERY != 0 {
+            return;
+        }
         self.read_tab();
         match self.current {
             None => self.history.clear(),
             Some(ms) => {
-                if self.history.is_empty() || tick % SAMPLE_EVERY == 0 {
-                    self.history.push(ms);
-                }
+                self.history.push(ms);
             }
         }
     }
@@ -440,6 +533,7 @@ impl Mod for FastPing {
     }
 
     fn ui_settings_opened(&mut self) {
+        self.picking = false;
         self.read_tab();
         self.page();
     }
@@ -451,7 +545,12 @@ impl Mod for FastPing {
             match id {
                 SHOW => self.show = d.show,
                 DETAILS => self.details = d.details,
-                GRAPH => self.graph = d.graph,
+                LIST => self.list = d.list,
+                LIST_CORNER => self.list_corner = d.list_corner,
+                C_PING => self.c_ping = d.c_ping,
+                C_DETAILS => self.c_details = d.c_details,
+                C_NAME => self.c_name = d.c_name,
+                C_BACK => self.c_back = d.c_back,
                 BACKGROUND => self.background = d.background,
                 S_SIZE => self.scale = d.scale,
                 S_X => self.x = d.x,
@@ -466,8 +565,9 @@ impl Mod for FastPing {
         }
         match id {
             PLAYERS => {
-                if let Some(name) = self.players.get(row as usize) {
+                if let Some((name, _)) = self.players.get(row as usize) {
                     self.nick = name.clone();
+                    self.picking = false;
                     self.history.clear();
                     self.read_tab();
                 }
@@ -478,7 +578,13 @@ impl Mod for FastPing {
             S_OPACITY => self.opacity = row.min(100),
             SHOW => self.show = !self.show,
             DETAILS => self.details = !self.details,
-            GRAPH => self.graph = !self.graph,
+            LIST => self.list = !self.list,
+            LIST_CORNER => self.list_corner = (self.list_corner + 1) % 4,
+            C_PING => self.c_ping = (self.c_ping + 1) % (PALETTE.len() as u32 + 1),
+            C_DETAILS => self.c_details = self.c_details % PALETTE.len() as u32 + 1,
+            C_NAME => self.c_name = self.c_name % PALETTE.len() as u32 + 1,
+            C_BACK => self.c_back = (self.c_back + 1) % BACKS.len() as u32,
+            CHANGE_NICK => self.picking = true,
             BACKGROUND => self.background = !self.background,
             CORNER => {
                 let next = CORNERS
@@ -533,6 +639,13 @@ mod tests {
     }
 
     #[test]
+    fn chosen_colors_override_the_automatic_one() {
+        assert_eq!(ping_color(0, 10), 0x55FF55);
+        assert_eq!(ping_color(1, 900), 0xFFFFFF);
+        assert_eq!(ping_color(PALETTE.len() as u32, 10), 0xFF55FF);
+    }
+
+    #[test]
     fn stats_of_some_readings() {
         let h = history(&[40, 50, 30, 60]);
         assert_eq!((h.avg(), h.min(), h.max(), h.jitter()), (45, 30, 60, 20));
@@ -553,8 +666,7 @@ mod tests {
             h.push(i);
         }
         assert_eq!(h.min(), 10);
-        assert_eq!(h.recent().len(), BARS);
-        assert_eq!(h.recent().last(), Some(&(SAMPLES as u32 + 9)));
+        assert_eq!(h.max(), SAMPLES as u32 + 9);
     }
 
     #[test]
