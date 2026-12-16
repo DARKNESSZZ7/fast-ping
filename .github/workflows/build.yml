@@ -1,34 +1,46 @@
 name: Build fast_ping.hmod
+
 on:
-  workflow_dispatch:
   push:
     paths-ignore:
       - 'dist/**'
+  workflow_dispatch:
+
 permissions:
   contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo-horizon-mod
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache the Pojarush mod tool
+        id: tool
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/bin
-            ~/.cargo/.crates.toml
-            ~/.cargo/.crates2.json
-          key: cargo-horizon-mod-f00125f61f794aaa3d4e950d301f353b35b6ee3d
-      # A ferramenta tem que ser do mesmo commit do SDK do Cargo.toml (mesmo do Zoom 3.0.3).
-      - name: Install cargo-horizon-mod
-        run: cargo install --locked --git https://github.com/horizon-rust/horizon --rev f00125f61f794aaa3d4e950d301f353b35b6ee3d cargo-horizon-mod
-      - name: Build (WebAssembly)
-        run: cargo horizon-mod build --wasm
+          path: ~/.cargo-tool
+          key: pojarush-mod-tool-${{ runner.os }}-v1
+
+      - name: Install the Pojarush mod tool
+        if: steps.tool.outputs.cache-hit != 'true'
+        run: cargo install --git https://github.com/WandersTest3/Pojarush_Test3 cargo-horizon-mod --root ~/.cargo-tool
+
+      - name: Build and check
+        run: |
+          export PATH="$HOME/.cargo-tool/bin:$PATH"
+          cargo horizon-mod build
+          for mod in target/horizon-mod/*.hmod; do cargo horizon-mod check "$mod"; done
+
       - uses: actions/upload-artifact@v4
         with:
           name: fast_ping.hmod
           path: target/horizon-mod/fast_ping.hmod
+
       - name: Save the .hmod in the repo (dist/)
         run: |
           mkdir -p dist

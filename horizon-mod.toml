@@ -1,10 +1,14 @@
 id = "fast_ping"
 name = "Fast Ping"
-version = "0.2.1"
-description = "Ping in ms on screen, colored by quality, with average, min, max, jitter and a small graph. Corner, details and graph are in Options > Mods."
+version = "0.3.0"
+description = "Your ping in ms in a panel you can drag anywhere on the screen, colored by quality, with average, min, max, jitter and a small graph. Pick your nickname once in Options > Mods > Fast Ping."
 authors = ["voce"]
-api = "0.2"
+api = "0.1"
 side = "client"
-capabilities = ["registries"]
+capabilities = ["game-read", "render", "ui", "storage"]
+experimental = ["render", "ui"]
+minecraft = "26.3"
 
-# Sem [native] e sem [wasm]: o `cargo horizon-mod build --wasm` escreve o [wasm] sozinho.
+[translations.pt_br]
+name = "Fast Ping"
+description = "Seu ping em ms num painel que você arrasta para qualquer lugar da tela, com cor por qualidade, média, mínimo, máximo, jitter e um gráfico pequeno. Escolha seu nick uma vez em Opções > Mods > Fast Ping."
