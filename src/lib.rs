@@ -2,11 +2,11 @@
 //!
 //! O app nao diz qual jogador e voce, entao o ping vem da lista Tab (`game::tab_list`): o nick
 //! e escolhido uma vez (ou sozinho, se voce for o unico na lista) e fica salvo.
-//! Tambem mostra uma lista com o ping ao lado do nome de cada jogador.
+//! Segurando Tab, mostra o ping ao lado do nome de cada jogador, por cima do Tab do jogo.
 use std::collections::VecDeque;
 
 use horizon_mod_sdk::{
-    Mod, Registration, game,
+    Mod, Registration, game, input,
     render::{self, FillShape, Point, Rect, Shape, TextShape},
     storage,
     ui::{self, ButtonWidget, ListWidget, SliderWidget, TextWidget, WidgetV2 as Widget},
@@ -17,8 +17,10 @@ const FILE: &str = "fast_ping.txt";
 /// Uma leitura a cada 10 ticks (0,5 s); 60 leituras = 30 s.
 const SAMPLE_EVERY: u64 = 10;
 const SAMPLES: usize = 60;
-/// Linhas da lista de jogadores.
-const LIST_ROWS: usize = 16;
+/// O Tab do jogo: ate 80 jogadores, 20 por coluna.
+const TAB_MAX: usize = 80;
+const TAB_ROWS: usize = 20;
+const TAB_KEY: &str = "player_list";
 
 const SCALE_MIN: u32 = 50;
 const SCALE_MAX: u32 = 200;
@@ -37,7 +39,6 @@ const S_OPACITY: u32 = 26;
 const NICK_TEXT: u32 = 30;
 const HELP_TEXT: u32 = 31;
 const PLAYERS: u32 = 32;
-const LIST_CORNER: u32 = 7;
 const CHANGE_NICK: u32 = 8;
 const C_PING: u32 = 10;
 const C_DETAILS: u32 = 11;
@@ -146,8 +147,8 @@ struct FastPing {
     show: bool,
     details: bool,
     list: bool,
-    /// Canto da lista, indice em `CORNERS`.
-    list_corner: u32,
+    /// Tab apertado agora.
+    tab_held: bool,
     c_ping: u32,
     c_details: u32,
     c_name: u32,
@@ -214,7 +215,7 @@ impl FastPing {
             show: true,
             details: true,
             list: true,
-            list_corner: 0,
+            tab_held: false,
             c_ping: 0,
             c_details: 2,
             c_name: 1,
@@ -241,7 +242,6 @@ impl FastPing {
         me.show = stored(cfg, "show", 1, 0, 1) == 1;
         me.details = stored(cfg, "details", 1, 0, 1) == 1;
         me.list = stored(cfg, "list", 1, 0, 1) == 1;
-        me.list_corner = stored(cfg, "list_corner", 0, 0, 3);
         me.c_ping = stored(cfg, "c_ping", 0, 0, PALETTE.len() as u32);
         me.c_details = stored(cfg, "c_details", 2, 1, PALETTE.len() as u32);
         me.c_name = stored(cfg, "c_name", 1, 1, PALETTE.len() as u32);
@@ -259,11 +259,10 @@ impl FastPing {
 
     fn save(&self) {
         let text = format!(
-            "show={}\ndetails={}\nlist={}\nlist_corner={}\nc_ping={}\nc_details={}\nc_name={}\nc_back={}\nbackground={}\nscale={}\nx={}\ny={}\nopacity={}\nnick={}\n",
+            "show={}\ndetails={}\nlist={}\nc_ping={}\nc_details={}\nc_name={}\nc_back={}\nbackground={}\nscale={}\nx={}\ny={}\nopacity={}\nnick={}\n",
             u32::from(self.show),
             u32::from(self.details),
             u32::from(self.list),
-            self.list_corner,
             self.c_ping,
             self.c_details,
             self.c_name,
@@ -328,17 +327,10 @@ impl FastPing {
             Self::button(id, format!("{what}: {name}"))
         };
         let back = BACKS[self.c_back as usize % BACKS.len()];
-        let corner = [
-            tr("Cima esquerda", "Top left"),
-            tr("Cima direita", "Top right"),
-            tr("Baixo esquerda", "Bottom left"),
-            tr("Baixo direita", "Bottom right"),
-        ][self.list_corner as usize % 4];
         let mut widgets = vec![
             Self::button(SHOW, format!("{}: {}", tr("Meu ping", "My ping"), on_off(self.show))),
             Self::button(DETAILS, format!("{}: {}", tr("Estatísticas", "Stats"), on_off(self.details))),
-            Self::button(LIST, format!("{}: {}", tr("Ping dos jogadores", "Players' ping"), on_off(self.list))),
-            Self::button(LIST_CORNER, format!("{}: {corner}", tr("Lista", "List"))),
+            Self::button(LIST, format!("{}: {}", tr("Ping no Tab", "Ping in Tab"), on_off(self.list))),
             color(C_PING, tr("Cor do ping", "Ping color"), self.c_ping),
             color(C_DETAILS, tr("Cor das estatísticas", "Stats color"), self.c_details),
             color(C_NAME, tr("Cor dos nomes", "Name color"), self.c_name),
@@ -364,7 +356,7 @@ impl FastPing {
             widgets.push(Widget::List(ListWidget { id: PLAYERS, rows, selected }));
         }
         ui::set_settings_v2(&widgets);
-        ui::set_resets(&[SHOW, DETAILS, LIST, LIST_CORNER, C_PING, C_DETAILS, C_NAME, C_BACK, BACKGROUND, S_SIZE, S_X, S_Y, S_OPACITY]);
+        ui::set_resets(&[SHOW, DETAILS, LIST, C_PING, C_DETAILS, C_NAME, C_BACK, BACKGROUND, S_SIZE, S_X, S_Y, S_OPACITY]);
     }
 
     /// As linhas do seu painel.
@@ -400,44 +392,64 @@ impl FastPing {
         (self.opacity * 255 / 100) << 24 | BACKS[self.c_back as usize % BACKS.len()].2
     }
 
-    /// A lista "nome  ping", num canto da tela de tamanho `w` x `h`.
-    fn draw_list(&self, shapes: &mut Vec<Shape>, w: f32, h: f32) {
-        if !self.list || self.players.is_empty() {
-            return;
-        }
-        let rows: Vec<(&str, String, u32)> = self
+    /// O "Tab com ping": opaco, no topo e no meio, por cima do Tab do jogo.
+    fn draw_tab(&self, gw: f32, gh: f32) {
+        let rows: Vec<(&str, String, u32, bool)> = self
             .players
             .iter()
-            .take(LIST_ROWS)
+            .take(TAB_MAX)
             .map(|(name, ping)| {
                 let ms = (*ping).max(0) as u32;
-                (name.as_str(), format!("{ms} ms"), ping_color(self.c_ping, ms))
+                let me = name.eq_ignore_ascii_case(&self.nick);
+                (name.as_str(), format!("{ms} ms"), ping_color(self.c_ping, ms), me)
             })
             .collect();
+        let per_col = rows.len().clamp(1, TAB_ROWS);
+        let cols = rows.len().div_ceil(per_col).max(1);
         let name_w = rows.iter().map(|r| render::text_width(r.0)).fold(0.0, f32::max);
         let ping_w = rows.iter().map(|r| render::text_width(&r.1)).fold(0.0, f32::max);
-        let box_w = name_w + ping_w + 12.0;
-        let box_h = rows.len() as f32 * 10.0 + 3.0;
-        let (cx, cy) = CORNERS[self.list_corner as usize % 4];
-        let left = if cx == 0 { 2.0 } else { (w - box_w - 2.0).max(0.0) };
-        // Um pouco para dentro, para nao cobrir os botoes de toque das bordas.
-        let top = if cy == 0 { h * 0.12 } else { (h * 0.82 - box_h).max(0.0) };
-        if self.background {
-            shapes.push(Shape::Fill(FillShape { rect: Rect { x: left, y: top, w: box_w, h: box_h }, color: self.back_color() }));
-        }
+        let col_w = name_w + ping_w + 12.0;
+        let title = match self.current {
+            Some(ms) => format!("{}: {ms} ms", tr("Seu ping", "Your ping")),
+            None => format!("{}: -- ms", tr("Seu ping", "Your ping")),
+        };
+        let need_w = (col_w * cols as f32).max(render::text_width(&title)) + 8.0;
+        // Encolhe se nao couber; a largura minima esconde o Tab que esta embaixo.
+        let scale = (gw / need_w).clamp(0.25, 1.0);
+        let w = gw / scale;
+        let box_w = need_w.max(w * 0.8).min(w);
+        let box_h = (per_col as f32 * 10.0 + 48.0).min(gh / scale);
+        let left = (w - box_w) / 2.0;
+        let mut shapes = vec![Shape::Fill(FillShape {
+            rect: Rect { x: left, y: 0.0, w: box_w, h: box_h },
+            color: 0xF000_0000 | BACKS[self.c_back as usize % BACKS.len()].2,
+        })];
+        let mut put = |text: String, x: f32, y: f32, color: u32, centered: bool| {
+            shapes.push(Shape::Text(TextShape { text, at: Point { x, y }, color, centered, shadow: true }));
+        };
+        put(title, w / 2.0, 6.0, self.current.map_or(0xAAAAAA, |ms| ping_color(self.c_ping, ms)), true);
+        let first = (w - col_w * cols as f32) / 2.0;
         let name_color = ping_color(self.c_name, 0);
-        for (row, (name, ms, color)) in rows.into_iter().enumerate() {
-            let y = top + 2.0 + row as f32 * 10.0;
-            let mut put = |text: String, x: f32, color: u32| {
-                shapes.push(Shape::Text(TextShape { text, at: Point { x, y }, color, centered: false, shadow: true }));
-            };
-            put(name.to_string(), left + 3.0, name_color);
-            put(ms, left + name_w + 9.0, color);
+        for (i, (name, ms, color, me)) in rows.into_iter().enumerate() {
+            let x = first + (i / per_col) as f32 * col_w;
+            let y = 20.0 + (i % per_col) as f32 * 10.0;
+            // Voce aparece marcado com ">".
+            if me {
+                put(">".into(), x - 3.0, y, 0x55FFFF, false);
+            }
+            put(name.to_string(), x + 4.0, y, if me { 0x55FFFF } else { name_color }, false);
+            put(ms, x + name_w + 9.0, y, color, false);
         }
+        render::set_hud_scale(scale);
+        // So o "sempre por cima" passa na frente do Tab do jogo.
+        render::set_hud_always(true);
+        render::set_hud(&shapes);
+        render::set_hud_drag(None);
     }
 
     fn draw(&mut self) {
-        if !self.show && !self.list {
+        let tab = self.list && self.tab_held && !self.players.is_empty();
+        if !self.show && !tab {
             if self.drawn {
                 render::set_hud(&[]);
                 render::set_hud_drag(None);
@@ -447,19 +459,22 @@ impl FastPing {
         }
         let (gw, gh) = render::gui_size();
         let lines = if self.show { self.lines() } else { Vec::new() };
-        let players: &[(String, i32)] = if self.list { &self.players } else { &[] };
+        let players: &[(String, i32)] = if tab { &self.players } else { &[] };
         // Mudancas de opcao zeram `drawn`; aqui so o que muda sozinho.
-        let sig = format!("{lines:?}|{players:?}|{}x{}", gw as u32, gh as u32);
+        let sig = format!("{tab}|{lines:?}|{players:?}|{}x{}", gw as u32, gh as u32);
         if self.drawn && sig == self.last {
             return;
         }
         self.last = sig;
         self.drawn = true;
+        if tab {
+            self.draw_tab(gw, gh);
+            return;
+        }
 
         let scale = self.scale_f();
         let (w, h) = (gw / scale, gh / scale);
         let mut shapes = Vec::new();
-        self.draw_list(&mut shapes, w, h);
         let mut drag = None;
         if !lines.is_empty() {
             let pad = 2.0;
@@ -510,12 +525,13 @@ impl Mod for FastPing {
         let me = Self::from_config(&load_config());
         me.save();
         me.page();
+        input::register_key(TAB_KEY, tr("Ping no Tab", "Ping in Tab"), "key.keyboard.tab")?;
         Ok((me, Registration::new().on_tick().on_frame()))
     }
 
     fn tick(&mut self, tick: u64) {
         // Ler a lista 2x por segundo basta; o servidor atualiza o ping bem menos.
-        if tick % SAMPLE_EVERY != 0 {
+        if !tick.is_multiple_of(SAMPLE_EVERY) {
             return;
         }
         self.read_tab();
@@ -528,6 +544,16 @@ impl Mod for FastPing {
     }
 
     fn frame(&mut self, _seconds: f32) {
+        for event in input::poll() {
+            match event {
+                input::Event::KeyDown(k) if k == TAB_KEY => {
+                    self.tab_held = true;
+                    self.read_tab();
+                }
+                input::Event::KeyUp(k) if k == TAB_KEY => self.tab_held = false,
+                _ => {}
+            }
+        }
         self.dragged();
         self.draw();
     }
@@ -546,7 +572,6 @@ impl Mod for FastPing {
                 SHOW => self.show = d.show,
                 DETAILS => self.details = d.details,
                 LIST => self.list = d.list,
-                LIST_CORNER => self.list_corner = d.list_corner,
                 C_PING => self.c_ping = d.c_ping,
                 C_DETAILS => self.c_details = d.c_details,
                 C_NAME => self.c_name = d.c_name,
@@ -579,7 +604,6 @@ impl Mod for FastPing {
             SHOW => self.show = !self.show,
             DETAILS => self.details = !self.details,
             LIST => self.list = !self.list,
-            LIST_CORNER => self.list_corner = (self.list_corner + 1) % 4,
             C_PING => self.c_ping = (self.c_ping + 1) % (PALETTE.len() as u32 + 1),
             C_DETAILS => self.c_details = self.c_details % PALETTE.len() as u32 + 1,
             C_NAME => self.c_name = self.c_name % PALETTE.len() as u32 + 1,
