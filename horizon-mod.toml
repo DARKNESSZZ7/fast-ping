@@ -1,6 +1,6 @@
 id = "fast_ping"
 name = "Fast Ping"
-version = "0.5.0"
+version = "0.5.1"
 description = "Your ping in ms in a panel you can drag anywhere on the screen, colored by quality, with average, min, max, jitter. Pick the colors, and hold Tab to see every player's ping next to their name."
 authors = ["voce"]
 api = "0.1"

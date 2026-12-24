@@ -24,7 +24,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cargo-tool
-          key: pojarush-mod-tool-${{ runner.os }}-v1
+          key: pojarush-mod-tool-${{ runner.os }}-3.0.0
 
       - name: Install the Pojarush mod tool
         if: steps.tool.outputs.cache-hit != 'true'

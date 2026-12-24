@@ -376,7 +376,7 @@ impl FastPing {
             None => {
                 lines.push(("Ping: -- ms".to_string(), 0xAAAAAA));
                 let why = if self.nick.is_empty() {
-                    tr("escolha seu nick: Opções > Mods", "pick your nick: Options > Mods")
+                    tr("escolha seu nick: botão Mods > Fast Ping", "pick your nick: Mods > Fast Ping")
                 } else if self.in_server {
                     tr("seu nick não está no Tab", "your nick is not in the Tab list")
                 } else {
